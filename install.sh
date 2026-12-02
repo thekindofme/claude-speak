@@ -81,7 +81,8 @@ import json
 from pathlib import Path
 
 home = Path.home() / ".claude-speak"
-home.mkdir(exist_ok=True)
+home.mkdir(mode=0o700, exist_ok=True)
+home.chmod(0o700)  # protect existing utterance history when upgrading
 (home / "sessions").mkdir(exist_ok=True)
 cfg_path = home / "config.json"
 cfg = {}
