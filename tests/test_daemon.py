@@ -98,6 +98,9 @@ def test_voice_off_means_nothing_reaches_the_speakers(daemon, isolated_home):
     r = call(daemon, "/speak", {"text": "hello", "session_id": "s1"})
     assert r == {"spoken": False, "reason": "voice-off", "issues": []}
     assert FakePlayer.played == []
+    event = json.loads((isolated_home / "utterances.jsonl").read_text())
+    assert event["reason"] == "voice-off"
+    assert "text" not in event
 
 
 def test_a_full_turn_speaks_and_records(daemon, isolated_home):
@@ -210,3 +213,17 @@ def test_status_reports_what_the_user_needs_to_know(daemon, isolated_home):
     assert st["enabled"] is True and st["engine"] == "null"
     assert st["active_session"] == "s1"
     assert st["sessions"][0]["enabled"] is True
+
+
+def test_screen_lock_after_enqueue_prevents_playback(daemon, isolated_home, monkeypatch):
+    from core import presence, state
+
+    state.set_enabled(True, "s1")
+    monkeypatch.setattr(presence, "check",
+                        lambda cfg, use_cache=True: None if use_cache else "screen-locked")
+    response = call(daemon, "/speak", {"text": "Private update.", "session_id": "s1"})
+    assert response["spoken"]
+    ledger = isolated_home / "utterances.jsonl"
+    assert wait_for(lambda: ledger.exists() and "screen-locked" in ledger.read_text())
+    assert "Private update" not in ledger.read_text()
+    assert FakePlayer.played == []
