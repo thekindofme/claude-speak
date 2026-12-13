@@ -82,16 +82,17 @@ def record(entry: dict):
 
 class Item:
     __slots__ = ("prio", "seq", "gen", "kind", "text", "session_id", "cancelled",
-                 "created", "voice", "issues")
+                 "created", "voice", "issues", "source")
 
     def __init__(self, prio, seq, gen, kind, text, session_id,
-                 created=None, voice=None, issues=None):
+                 created=None, voice=None, issues=None, source="tool"):
         self.prio, self.seq, self.gen = prio, seq, gen
         self.kind, self.text, self.session_id = kind, text, session_id
         self.cancelled = False
         self.created = created or time.time()
         self.voice = voice          # per-line override, for `speak preview`
         self.issues = issues or []
+        self.source = source
 
     def __lt__(self, other):
         return (self.prio, self.seq) < (other.prio, other.seq)
@@ -144,7 +145,7 @@ class Speaker:
                 self.pending_progress.cancelled = True
             self.seq += 1
             item = Item(prio, self.seq, self.gen, kind, text, session_id,
-                        created=created, voice=voice, issues=issues)
+                        created=created, voice=voice, issues=issues, source=source)
             if kind == "progress":
                 self.pending_progress = item
             if session_id and source == "tool" and kind == "done":
@@ -192,9 +193,9 @@ class Speaker:
             if age > float(cfg0.get("utterance_ttl_s", 45.0)) and item.kind != "done":
                 # Speech is a live channel. A line that waited out a cold engine
                 # start or a long queue is now a lie about the present.
-                log(f"dropped stale {item.kind} after {age:.0f}s: {item.text[:50]!r}")
+                log(f"dropped stale {item.kind} after {age:.0f}s")
                 record({"event": "suppressed", "reason": "stale", "kind": item.kind,
-                        "text": item.text[:200], "session": item.session_id[:12],
+                        "session": item.session_id[:12],
                         "age_s": round(age, 1)})
                 continue
             with self.lock:
@@ -212,6 +213,8 @@ class Speaker:
                 continue
             chunks = voice.sentences(item.text)
             t_start = time.perf_counter()
+            stopped_reason = "interrupted"
+            played_chunks = 0
             for chunk in chunks:
                 with self.lock:
                     if item.gen != self.gen:
@@ -221,6 +224,12 @@ class Speaker:
                     idx += 1
                     wav = str(self.tmpdir / f"chunk{idx % 8}.wav")
                     self.engine.synthesize(chunk, wav, speed=float(cfg["speed"]))
+                    if item.source != "cli":
+                        current = state.resolve(item.session_id)
+                        block = presence.check(current, use_cache=False) if current["enabled"] else "voice-off"
+                        if block:
+                            stopped_reason = block
+                            break
                     with self.lock:
                         if item.gen != self.gen:
                             break
@@ -232,12 +241,21 @@ class Speaker:
                             cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
                         )
                         self.current_proc = proc
-                    proc.wait()
+                    if proc.wait() != 0:
+                        break
+                    played_chunks += 1
                 except Exception as e:
+                    stopped_reason = "playback-error"
                     log(f"worker error: {type(e).__name__}: {e}")
                     break
+                finally:
+                    Path(wav).unlink(missing_ok=True)
             with self.lock:
                 self.speaking = self.q.qsize() > 0
+            if played_chunks != len(chunks):
+                record({"event": "suppressed", "reason": stopped_reason, "kind": item.kind,
+                        "session": item.session_id[:12], "chunks": played_chunks})
+                continue
             record({"event": "spoken", "kind": item.kind, "text": item.text,
                     "session": item.session_id[:12], "chunks": len(chunks),
                     "words": len(item.text.split()), "issues": item.issues,
@@ -392,7 +410,7 @@ class Handler(BaseHTTPRequestHandler):
             Handler.seen_ids.append(body["request_id"])
         if not d.accept:
             record({"event": "suppressed", "reason": d.reason, "kind": kind,
-                    "text": text[:200], "session": sid[:12]})
+                    "session": sid[:12]})
             self._json(200, {"spoken": False, "reason": d.reason, "issues": issues})
             return
         sp.enqueue(text, kind, sid, d.priority, d.coalesce, source,
@@ -432,7 +450,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"spoken": False, "reason": "empty"})
             return
         Handler.counters["close-fallback"] += 1
-        log(f"fallback-{mode} sid={sid[:12]}: {text[:60]!r}")
+        log(f"fallback-{mode} sid={sid[:12]}")
         sp.enqueue(text, "done", sid, policy.PRIORITY["done"], False, source="fallback")
         self._json(200, {"spoken": True, "reason": f"fallback-{mode}"})
 

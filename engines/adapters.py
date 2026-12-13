@@ -16,9 +16,6 @@ import time
 import wave
 from pathlib import Path
 
-import numpy as np
-import soundfile as sf
-
 SAMPLES = Path(__file__).resolve().parent.parent / "samples"
 
 
@@ -39,6 +36,9 @@ class KokoroPyTorch:
             pass
 
     def synthesize(self, text: str, out_wav: str, speed: float = 1.0) -> dict:
+        import numpy as np
+        import soundfile as sf
+
         t0 = time.perf_counter()
         first = None
         chunks = []
@@ -80,6 +80,9 @@ class KokoroMLX:
             pass
 
     def synthesize(self, text: str, out_wav: str, speed: float = 1.0) -> dict:
+        import numpy as np
+        import soundfile as sf
+
         t0 = time.perf_counter()
         first = None
         chunks = []

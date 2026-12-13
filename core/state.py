@@ -62,7 +62,9 @@ SESSION_KEYS = ("enabled", "style", "voice", "speed", "fallback", "muted_until",
 
 def home() -> Path:
     """Root of claude-speak's state. Overridable for tests via CLAUDE_SPEAK_HOME."""
-    return Path(os.environ.get("CLAUDE_SPEAK_HOME") or (Path.home() / ".claude-speak"))
+    path = Path(os.environ.get("CLAUDE_SPEAK_HOME") or (Path.home() / ".claude-speak"))
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return path
 
 
 def config_path() -> Path:
