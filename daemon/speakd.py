@@ -304,8 +304,22 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return {}
 
+    def _local_client(self) -> bool:
+        """Refuse web pages. Any site can send requests to 127.0.0.1, but browsers
+        label them with Origin or Sec-Fetch-Site, and our own clients never do. The
+        Host check stops a site whose DNS name was re-pointed at this machine."""
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
+        browser = self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site")
+        if host in ("127.0.0.1", "localhost") and not browser:
+            return True
+        self.close_connection = True
+        self._json(403, {"error": "forbidden"})
+        return False
+
     # -- GET
     def do_GET(self):
+        if not self._local_client():
+            return
         sp = self.speaker
         if self.path == "/health":
             self._json(200, {"ok": True, "pid": os.getpid(),
@@ -347,6 +361,8 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- POST
     def do_POST(self):
+        if not self._local_client():
+            return
         sp = self.speaker
         body = self._body()
         sid = body.get("session_id") or ""
